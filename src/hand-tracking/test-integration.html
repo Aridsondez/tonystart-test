@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HandTracker Integration Test</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Courier New', monospace;
+            background: #000;
+            color: #00ffff;
+            padding: 20px;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 20px;
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.8);
+        }
+
+        #container {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        #video-section {
+            position: relative;
+            margin-bottom: 20px;
+        }
+
+        #webcam {
+            width: 320px;
+            height: 240px;
+            border: 2px solid rgba(0, 255, 255, 0.5);
+            border-radius: 8px;
+            transform: scaleX(-1);
+        }
+
+        #hand-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 320px;
+            height: 240px;
+            pointer-events: none;
+        }
+
+        #status {
+            background: rgba(0, 255, 255, 0.1);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 20px;
+        }
+
+        .status-item {
+            margin: 5px 0;
+            font-size: 14px;
+        }
+
+        .status-value {
+            color: #fff;
+            font-weight: bold;
+        }
+
+        #gesture-info {
+            background: rgba(0, 255, 255, 0.1);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            border-radius: 8px;
+            padding: 15px;
+        }
+
+        .gesture-item {
+            margin: 8px 0;
+            padding: 8px;
+            background: rgba(0, 0, 0, 0.3);
+            border-left: 3px solid #00ffff;
+        }
+
+        button {
+            background: rgba(0, 255, 255, 0.2);
+            border: 2px solid #00ffff;
+            color: #00ffff;
+            padding: 10px 20px;
+            margin: 5px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: all 0.3s;
+        }
+
+        button:hover {
+            background: rgba(0, 255, 255, 0.4);
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.6);
+        }
+
+        #controls {
+            margin: 20px 0;
+            text-align: center;
+        }
+
+        .error {
+            color: #ff4444;
+            background: rgba(255, 68, 68, 0.1);
+            border: 1px solid rgba(255, 68, 68, 0.3);
+            padding: 10px;
+            border-radius: 5px;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <h1>HandTracker Integration Test</h1>
+
+        <div id="video-section">
+            <video id="webcam" autoplay playsinline></video>
+            <canvas id="hand-canvas"></canvas>
+        </div>
+
+        <div id="controls">
+            <button id="btn-start">Start Tracking</button>
+            <button id="btn-stop" disabled>Stop Tracking</button>
+            <button id="btn-restart" disabled>Restart</button>
+        </div>
+
+        <div id="status">
+            <div class="status-item">Status: <span class="status-value" id="tracker-status">Not Started</span></div>
+            <div class="status-item">Hands Detected: <span class="status-value" id="hands-count">0</span></div>
+            <div class="status-item">FPS: <span class="status-value" id="fps">0</span></div>
+            <div class="status-item">Total Frames: <span class="status-value" id="frame-count">0</span></div>
+        </div>
+
+        <div id="gesture-info">
+            <h3>Detected Gestures:</h3>
+            <div id="gesture-list"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { HandTracker } from './HandTracker.js';
+        import {
+            countExtendedFingers,
+            isFist,
+            isOpenPalm,
+            isPointing,
+            isPeaceSign,
+            isThumbsUp,
+            isThumbsDown,
+            detectPinch,
+            getHandCenter
+        } from './HandTrackingUtils.js';
+
+        let handTracker = null;
+        let frameCount = 0;
+        let lastFpsTime = 0;
+        let fpsCounter = 0;
+
+        // UI Elements
+        const btnStart = document.getElementById('btn-start');
+        const btnStop = document.getElementById('btn-stop');
+        const btnRestart = document.getElementById('btn-restart');
+        const statusEl = document.getElementById('tracker-status');
+        const handsCountEl = document.getElementById('hands-count');
+        const fpsEl = document.getElementById('fps');
+        const frameCountEl = document.getElementById('frame-count');
+        const gestureListEl = document.getElementById('gesture-list');
+
+        // Start tracking
+        btnStart.addEventListener('click', async () => {
+            try {
+                statusEl.textContent = 'Initializing...';
+                btnStart.disabled = true;
+
+                handTracker = new HandTracker();
+                await handTracker.init();
+
+                handTracker.on('results', handleResults);
+
+                statusEl.textContent = 'Running';
+                statusEl.style.color = '#00ff00';
+                btnStop.disabled = false;
+                btnRestart.disabled = false;
+
+                console.log('HandTracker started successfully');
+            } catch (error) {
+                console.error('Failed to start HandTracker:', error);
+                statusEl.textContent = 'Error: ' + error.message;
+                statusEl.style.color = '#ff4444';
+                btnStart.disabled = false;
+            }
+        });
+
+        // Stop tracking
+        btnStop.addEventListener('click', async () => {
+            if (handTracker) {
+                await handTracker.stop();
+                handTracker = null;
+                statusEl.textContent = 'Stopped';
+                statusEl.style.color = '#ffaa00';
+                btnStart.disabled = false;
+                btnStop.disabled = true;
+                btnRestart.disabled = true;
+            }
+        });
+
+        // Restart tracking
+        btnRestart.addEventListener('click', async () => {
+            if (handTracker) {
+                statusEl.textContent = 'Restarting...';
+                await handTracker.restart();
+                statusEl.textContent = 'Running';
+                statusEl.style.color = '#00ff00';
+            }
+        });
+
+        // Handle tracking results
+        function handleResults(results) {
+            frameCount++;
+            frameCountEl.textContent = frameCount;
+
+            // Update FPS
+            const now = performance.now();
+            fpsCounter++;
+            if (now - lastFpsTime >= 1000) {
+                fpsEl.textContent = fpsCounter;
+                fpsCounter = 0;
+                lastFpsTime = now;
+            }
+
+            // Update hands count
+            const handsCount = results.multiHandLandmarks ? results.multiHandLandmarks.length : 0;
+            handsCountEl.textContent = handsCount;
+
+            // Detect gestures
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const gestures = [];
+
+                results.multiHandLandmarks.forEach((landmarks, index) => {
+                    const handedness = results.multiHandedness[index];
+                    const handLabel = handedness.label;
+
+                    // Detect various gestures
+                    if (isFist(landmarks)) {
+                        gestures.push(`${handLabel}: FIST`);
+                    } else if (isOpenPalm(landmarks)) {
+                        gestures.push(`${handLabel}: OPEN PALM`);
+                    } else if (isPointing(landmarks)) {
+                        gestures.push(`${handLabel}: POINTING`);
+                    } else if (isPeaceSign(landmarks)) {
+                        gestures.push(`${handLabel}: PEACE SIGN`);
+                    } else if (isThumbsUp(landmarks)) {
+                        gestures.push(`${handLabel}: THUMBS UP`);
+                    } else if (isThumbsDown(landmarks)) {
+                        gestures.push(`${handLabel}: THUMBS DOWN`);
+                    } else {
+                        const pinch = detectPinch(landmarks);
+                        if (pinch.isPinching) {
+                            gestures.push(`${handLabel}: PINCH (${pinch.distance.toFixed(3)})`);
+                        } else {
+                            const { count, fingers } = countExtendedFingers(landmarks);
+                            gestures.push(`${handLabel}: ${count} fingers (${fingers.join(', ')})`);
+                        }
+                    }
+
+                    // Get hand center
+                    const center = getHandCenter(landmarks);
+                    gestures.push(`${handLabel} center: (${center.x.toFixed(2)}, ${center.y.toFixed(2)})`);
+                });
+
+                // Update UI
+                gestureListEl.innerHTML = gestures
+                    .map(g => `<div class="gesture-item">${g}</div>`)
+                    .join('');
+            } else {
+                gestureListEl.innerHTML = '<div class="gesture-item">No hands detected</div>';
+            }
+        }
+
+        // Auto-start on load (optional)
+        // btnStart.click();
+    </script>
+</body>
+</html>
